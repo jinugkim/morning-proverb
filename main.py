@@ -28,6 +28,51 @@ COURIER_DEFAULT_RECIPIENTS = ["ME", "EUNMI", "YUJU", "MOTHER", "FATHER_IN_LAW", 
 COURIER_OWNER = "jinugkim"
 COURIER_REPO = "courier"
 COURIER_PROJECT = "morning-proverb"
+RUN_TELLER_PROVERB_URL = os.environ.get("RUN_TELLER_PROVERB_URL", "https://run-teller.web.app/api/fcm/proverb")
+
+
+def send_via_runteller_fcm(
+    message: str,
+    proverb_date: str,
+    link_url: str = PAGES_URL,
+    recipients: list[str] | None = None,
+) -> bool:
+    """Optionally forward the daily proverb to Run-Teller Android FCM push alongside KakaoTalk."""
+    sync_token = os.environ.get("RUN_TELLER_SYNC_TOKEN", "").strip()
+    if not sync_token:
+        return False
+    proverb_url = os.environ.get("RUN_TELLER_PROVERB_URL", RUN_TELLER_PROVERB_URL).strip()
+    if not proverb_url:
+        return False
+
+    user_map = {"YUJU": "YUJOO"}
+    user_ids = [user_map.get(r.upper(), r.upper()) for r in recipients] if recipients else None
+    payload: dict[str, object] = {
+        "title": "🌅 오늘의 아침 잠언",
+        "body": message,
+        "link_url": link_url,
+        "proverb_date": proverb_date,
+    }
+    if user_ids:
+        payload["user_ids"] = user_ids
+
+    try:
+        resp = requests.post(
+            proverb_url,
+            headers={
+                "Authorization": f"Bearer {sync_token}",
+                "Content-Type": "application/json",
+            },
+            json=payload,
+            timeout=15,
+        )
+        if resp.ok:
+            print(f"Run-Teller FCM 푸시 발송 결과: {resp.text[:200]}")
+            return True
+        print(f"WARN: Run-Teller FCM 푸시 실패 ({resp.status_code}): {resp.text[:200]}", file=sys.stderr)
+    except Exception as exc:
+        print(f"WARN: Run-Teller FCM 푸시 예외: {exc}", file=sys.stderr)
+    return False
 
 
 def has_courier_config() -> bool:
@@ -402,6 +447,12 @@ def main() -> None:
                 recipients=recipients,
             )
             print(f"Courier 발송 완료 (수신자: {recipients}, request_id: {request_id})")
+            send_via_runteller_fcm(
+                message=proverb_message,
+                proverb_date=now.strftime("%Y-%m-%d"),
+                link_url=PAGES_URL,
+                recipients=recipients,
+            )
         except Exception as exc:
             print(f"ERROR: Courier delivery failed: {exc}", file=sys.stderr)
             raise

@@ -62,6 +62,8 @@ jobs:
           KAKAO_REFRESH_TOKENS: ${{ (github.event_name == 'schedule' || (inputs.recipient || 'all') == 'all') && secrets.KAKAO_REFRESH_TOKENS || '' }}
           KAKAO_REFRESH_TOKEN: ${{ (github.event_name == 'schedule' || (inputs.recipient || 'all') == 'all') && secrets.KAKAO_REFRESH_TOKEN || '' }}
           KAKAO_CLIENT_SECRET: ${{ secrets.KAKAO_CLIENT_SECRET }}
+          RUN_TELLER_SYNC_TOKEN: ${{ secrets.RUN_TELLER_SYNC_TOKEN }}
+          RUN_TELLER_PROVERB_URL: ${{ vars.RUN_TELLER_PROVERB_URL || 'https://run-teller.web.app/api/fcm/proverb' }}
           GITHUB_REPOSITORY: ${{ github.repository }}
         run: python main.py
       - name: Commit proverb history
