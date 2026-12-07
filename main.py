@@ -47,9 +47,12 @@ def send_via_runteller_fcm(
 
     user_map = {"YUJU": "YUJOO"}
     user_ids = [user_map.get(r.upper(), r.upper()) for r in recipients] if recipients else None
+    clean_body = message.strip()
+    if clean_body.startswith("[오늘의 잠언]"):
+        clean_body = clean_body[len("[오늘의 잠언]"):].strip()
     payload: dict[str, object] = {
         "title": "🌅 오늘의 아침 잠언",
-        "body": message,
+        "body": clean_body,
         "link_url": link_url,
         "proverb_date": proverb_date,
     }
