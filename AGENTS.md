@@ -75,8 +75,10 @@ flowchart TD
 
 ---
 
-## 5. 저장소 GitHub Secrets 레퍼런스
+## 6. 저장소 GitHub Secrets 레퍼런스
 - `GEMINI_API_KEY`: Google Gemini API 키 (`gemini-3.8-flash` 구동용)
-- `KAKAO_REST_API_KEY`: 카카오 Developers REST API 키
-- `KAKAO_CLIENT_SECRET`: 카카오 Developers Client Secret (활성화된 경우)
-- `KAKAO_REFRESH_TOKEN_*`: 각 가족별 카카오 리프레시 토큰들
+- `COURIER_WORKER_URL`: 중앙 라우터(`courier`) Fast Path URL (`POST /internal/send`)
+- `COURIER_SYNC_TOKEN`: Courier `SEND_ONLY_TOKENS` 발송 전용 최소 권한 토큰
+- `COURIER_DISPATCH_TOKEN`: 예비 경로(`repository_dispatch`)용 토큰
+- `RUN_TELLER_SYNC_TOKEN`: `run-teller` FCM 푸시(`POST /api/fcm/proverb`) 연동 토큰
+*(카카오 OAuth 리프레시 토큰은 `courier`가 중앙 관리하므로 본 저장소 Secrets에 개별 저장·갱신하지 않음)*
