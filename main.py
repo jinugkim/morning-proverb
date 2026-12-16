@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import random
 import re
 import sys
 from datetime import datetime
@@ -16,8 +17,15 @@ from google import genai
 from google.genai import types
 
 
+BASE_DIR = Path(__file__).resolve().parent
+PROVERBS_CORPUS_PATH = BASE_DIR / "data" / "proverbs_krv.json"
+PROVERBS_HISTORY_PATH = BASE_DIR / "docs" / "proverbs.json"
+
 SEOUL = ZoneInfo("Asia/Seoul")
 MAX_MESSAGE_LENGTH = 200
+MAX_VERSE_LENGTH = 85
+CANDIDATE_POOL_SIZE = 30
+RECENT_EXCLUSION_DAYS = 60
 HISTORY_LINK_MESSAGE = "지난 잠언 기록 보기:\nhttps://jinugkim.github.io/morning-proverb/"
 PAGES_URL = "https://jinugkim.github.io/morning-proverb/"
 KAKAO_TOKEN_URL = "https://kauth.kakao.com/oauth/token"
@@ -196,60 +204,146 @@ def get_weather() -> str:
         return "상쾌한 아침"
 
 
-def get_recent_proverbs(limit: int = 30) -> list[str]:
-    """Retrieve recently used proverb citations to prevent repetitive verses."""
-    record_path = Path("docs/proverbs.json")
+def load_proverbs_corpus(corpus_path: Path = PROVERBS_CORPUS_PATH) -> dict[str, str]:
+    """Load the verified Korean Revised Version (개역한글) Proverbs 1-31 corpus."""
+    raw = json.loads(corpus_path.read_text(encoding="utf-8"))
+    if not isinstance(raw, dict) or not raw:
+        raise RuntimeError(f"Invalid or empty Proverbs corpus: {corpus_path}")
+    corpus: dict[str, str] = {}
+    for ref, text in raw.items():
+        if not isinstance(ref, str) or not re.fullmatch(r"\d+:\d+", ref):
+            raise RuntimeError(f"Invalid verse key in corpus: {ref!r}")
+        if not isinstance(text, str) or not text.strip():
+            raise RuntimeError(f"Empty verse text for {ref} in corpus")
+        corpus[ref] = " ".join(text.split()).strip()
+    return corpus
+
+
+def get_recent_proverb_refs(
+    limit: int = RECENT_EXCLUSION_DAYS,
+    record_path: Path = PROVERBS_HISTORY_PATH,
+) -> list[str]:
+    """Retrieve recently used proverb 'chapter:verse' refs to prevent repetitive verses."""
     try:
         records = json.loads(record_path.read_text(encoding="utf-8"))
         if not isinstance(records, list):
             return []
-        recent = []
+        recent: list[str] = []
         for item in records[:limit]:
             scripture = item.get("scripture", "")
-            match = re.search(r"잠언\s*\d+\s*장\s*\d+\s*절", scripture)
+            match = re.search(r"잠언\s*(\d+)\s*장\s*(\d+)\s*절", scripture)
             if match:
-                recent.append(match.group(0))
-            elif scripture:
-                recent.append(scripture[:30])
+                recent.append(f"{int(match.group(1))}:{int(match.group(2))}")
         return list(dict.fromkeys(recent))
     except (FileNotFoundError, json.JSONDecodeError):
         return []
 
 
+def select_candidate_verses(
+    corpus: dict[str, str],
+    recent_refs: list[str],
+    date: datetime,
+    pool_size: int = CANDIDATE_POOL_SIZE,
+    max_verse_length: int = MAX_VERSE_LENGTH,
+    attempt: int = 0,
+) -> list[tuple[str, str]]:
+    """Select a diverse pool of unused, length-fitting canonical Proverbs verses."""
+    recent_set = set(recent_refs)
+    eligible = [
+        (ref, text)
+        for ref, text in corpus.items()
+        if ref not in recent_set and len(text) <= max_verse_length
+    ]
+    if not eligible:
+        eligible = [(ref, text) for ref, text in corpus.items() if len(text) <= max_verse_length]
+    if not eligible:
+        eligible = list(corpus.items())
+
+    rng = random.Random(f"{date.date().isoformat()}:attempt:{attempt}")
+    rng.shuffle(eligible)
+    return eligible[:pool_size]
+
+
+def format_proverb_message(ref: str, verse_text: str, encouragement: str) -> str:
+    """Assemble the final message directly from canonical corpus text so verses cannot be altered."""
+    chapter, verse = ref.split(":")
+    return f'[오늘의 잠언]\n"{verse_text}" (잠언 {chapter}장 {verse}절)\n- {encouragement.strip()}'
+
+
+def validate_encouragement(encouragement: str) -> tuple[bool, str]:
+    """Validate LLM-generated encouragement against noise, leaks, and formatting issues."""
+    text = encouragement.strip()
+    if not text:
+        return False, "empty encouragement"
+    if "\n" in text or "\r" in text:
+        return False, "multiline encouragement"
+    if len(text) < 12:
+        return False, "encouragement too short"
+    if any(ch in text for ch in ('"', "'", "“", "”", "‘", "’", "<", ">")):
+        return False, "contains quotes or angle brackets"
+    if text.startswith("-") or "[오늘의 잠언]" in text or re.search(r"잠언\s*\d+\s*장", text):
+        return False, "contains duplicated header/citation"
+    if re.search(r"[A-Za-z]", text):
+        return False, "contains Latin characters"
+    if re.search(r"(?<![0-9])\d+(?![0-9]|월|일|시|분|도|년)", text):
+        return False, "contains stray digit noise"
+    if any(leak in text for leak in ("대신 ", "수정:", "죄송", "다시 작성")):
+        return False, "contains self-correction leak"
+    return True, "ok"
+
+
+def parse_gemini_selection(raw_text: str) -> tuple[str, str] | None:
+    """Parse JSON {'ref': 'X:Y', 'encouragement': '...'} returned by Gemini."""
+    cleaned = raw_text.strip()
+    if cleaned.startswith("```"):
+        cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned)
+        cleaned = re.sub(r"\s*```$", "", cleaned)
+    try:
+        payload = json.loads(cleaned)
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(payload, dict):
+        return None
+    ref = str(payload.get("ref", "")).strip()
+    encouragement = str(payload.get("encouragement", "")).strip()
+    if not ref or not encouragement:
+        return None
+    return ref, encouragement
+
+
 def generate_message(date: datetime, weather: str) -> str:
+    corpus = load_proverbs_corpus()
+    recent_refs = get_recent_proverb_refs(limit=RECENT_EXCLUSION_DAYS)
+    weekday = ("월요일", "화요일", "수요일", "목요일", "금요일", "토요일", "일요일")[date.weekday()]
+
     client = genai.Client(api_key=os.environ["GEMINI_API_KEY"])
-    recent_proverbs = get_recent_proverbs(limit=30)
-
-    exclusion_text = ""
-    if recent_proverbs:
-        formatted_list = ", ".join(recent_proverbs[:15])
-        exclusion_text = (
-            f"\n\n[중복 금지 목록 (최근 이미 발송된 구절)]\n"
-            f"{formatted_list}\n"
-            f"★주의: 위 구절들은 최근에 이미 발송되었으므로 '절대로' 다시 선택하지 마세요. "
-            f"잠언 1장부터 31장 전체에서 위 목록에 없는 참신하고 은혜로운 다른 구절을 선택하세요."
-        )
-
-    prompt = (
-        f"오늘 상황: {date.month}월 {date.day}일, {('월요일','화요일','수요일','목요일','금요일','토요일','일요일')[date.weekday()]}, "
-        f"서울 날씨는 {weather}입니다.\n\n"
-        "이 상황에 맞춰 오늘 하루를 시작하는 데 도움이 되는 성경 잠언 구절 1개와 짧은 묵상 메시지를 작성해 주세요."
-        f"{exclusion_text}\n\n"
-        "[오늘의 잠언]\n\"구절 내용\" (잠언 X장 Y절)\n- 응원 메시지"
-    )
-    system_instruction = (
-        "한국어로만 답하세요. 정확히 잠언 구절 하나와 짧은 응원 메시지를 요청 형식으로 작성하세요. "
-        "날씨나 요일의 감성을 자연스럽게 반영하세요. 제목, 구절, 인용부호, 출처, 메시지 등 공백과 줄바꿈을 포함한 "
-        "전체 응답은 반드시 200자 이내여야 합니다. "
-        "이전에 자주 인용된 흔한 구절(예: 잠언 16장 9절, 16장 3절, 4장 18절 등)을 피하고, "
-        "잠언 31장 전체에서 새로운 지혜의 구절을 다양하고 깊이 있게 발굴해 주세요. "
-        "설명이나 글자 수 표시는 덧붙이지 마세요."
-    )
     primary_model = os.getenv("GEMINI_MODEL", "gemini-3.8-flash").strip() or "gemini-3.8-flash"
     model_candidates = list(dict.fromkeys([primary_model, "gemini-flash-latest"]))
+
+    system_instruction = (
+        "당신은 한국어 아침 묵상 메시지 작성 도우미입니다. "
+        "반드시 제공된 [후보 잠언 목록]에서만 오늘 날씨·요일·아침 인사에 가장 잘 어울리는 구절 1개의 ref를 선택하고, "
+        "그 구절의 의미와 오늘 상황을 자연스럽게 잇는 따뜻한 한국어 응원 문장 1~2문장(30~70자 내외)을 작성하세요. "
+        "성경 구절 원문을 새로 쓰거나 수정하지 말고, 응원 문장에는 따옴표·줄바꿈·영어·장절 표기·불필요한 숫자를 넣지 마세요. "
+        '응답은 반드시 JSON 객체 {"ref": "장:절", "encouragement": "응원 문장"} 형식만 출력하세요.'
+    )
+
+    last_candidates: list[tuple[str, str]] = []
     for attempt in range(3):
+        candidates = select_candidate_verses(corpus, recent_refs, date, attempt=attempt)
+        last_candidates = candidates
+        candidate_map = dict(candidates)
+        candidate_lines = "\n".join(f"{ref} | {text}" for ref, text in candidates)
+        prompt = (
+            f"오늘 상황: {date.month}월 {date.day}일 {weekday}, 서울 날씨: {weather}\n\n"
+            f"[후보 잠언 목록]\n{candidate_lines}\n\n"
+            "위 후보 중 아침 인사로 은혜롭고 긍정적인 1개의 ref를 고르고, "
+            "전체 최종 메시지([오늘의 잠언] + 원문 + 출처 + 응원 문장)가 200자 이내에 들어가도록 "
+            "짧고 따뜻한 응원 문장을 JSON으로 반환해 주세요."
+        )
         try:
             response = None
+            used_model = None
             last_err = None
             for idx, candidate_model in enumerate(model_candidates):
                 try:
@@ -258,51 +352,71 @@ def generate_message(date: datetime, weather: str) -> str:
                         contents=prompt,
                         config=types.GenerateContentConfig(
                             system_instruction=system_instruction,
+                            response_mime_type="application/json",
                             thinking_config=types.ThinkingConfig(thinking_level="low"),
-                            max_output_tokens=1024,
+                            max_output_tokens=512,
                         ),
                     )
+                    used_model = candidate_model
                     break
                 except Exception as model_exc:
                     last_err = model_exc
                     err_low = str(model_exc).lower()
                     if idx < len(model_candidates) - 1 and any(k in err_low for k in ("404", "not_found", "not found", "deprecated")):
+                        print(
+                            f"WARN: Gemini model {candidate_model} unavailable ({model_exc}); "
+                            f"falling back to {model_candidates[idx + 1]}",
+                            file=sys.stderr,
+                        )
                         continue
                     raise
             if response is None and last_err is not None:
                 raise last_err
-            message = (response.text or "").strip()
+
             candidate = response.candidates[0] if response.candidates else None
             finish_reason = str(getattr(candidate, "finish_reason", "")).upper()
-            hit_token_limit = "MAX_TOKENS" in finish_reason
-            complete_format = (
-                "[오늘의 잠언]" in message
-                and re.search(r"\(\s*잠언\s*\d+\s*장\s*\d+\s*절\s*\)", message)
-                and re.search(r"(?:^|\n)\s*-\s*\S", message)
-            )
+            if "MAX_TOKENS" in finish_reason:
+                print(f"Gemini hit MAX_TOKENS on {used_model}; retry {attempt + 1}/3")
+                continue
 
-            # Check if newly generated verse collides with recent 14 days
-            is_duplicated = False
-            for prev in recent_proverbs[:14]:
-                prev_clean = re.sub(r"\s+", "", prev)
-                msg_clean = re.sub(r"\s+", "", message)
-                if prev_clean in msg_clean:
-                    is_duplicated = True
-                    break
+            parsed = parse_gemini_selection(response.text or "")
+            if not parsed:
+                print(f"Gemini returned unparseable JSON on {used_model}; retry {attempt + 1}/3")
+                continue
 
-            if message and len(message) <= MAX_MESSAGE_LENGTH and complete_format and not hit_token_limit:
-                if is_duplicated and attempt < 2:
-                    print(f"Gemini returned recently used proverb ({prev}); retrying for a fresh verse (attempt {attempt + 1})...")
-                    continue
-                return message
-            print(
-                f"Gemini returned an incomplete/invalid message ({len(message)} chars); "
-                f"retry {attempt + 1}/2"
-            )
-        except Exception as exc:  # retry once for API and transient response errors
-            print(f"Gemini request failed; retry {attempt + 1}/2: {exc}")
-    # A short fallback ensures that a model/API failure does not prevent delivery.
-    return "[오늘의 잠언]\n‘마음의 즐거움은 얼굴을 빛나게 한다’ (잠언 15장 13절)\n- 오늘도 기쁨으로 시작해요."
+            ref, encouragement = parsed
+            if ref not in candidate_map:
+                print(f"Gemini selected out-of-pool ref {ref!r} on {used_model}; retry {attempt + 1}/3")
+                continue
+
+            valid_enc, reason = validate_encouragement(encouragement)
+            if not valid_enc:
+                print(f"Gemini encouragement rejected ({reason}) on {used_model}; retry {attempt + 1}/3")
+                continue
+
+            message = format_proverb_message(ref, candidate_map[ref], encouragement)
+            if len(message) > MAX_MESSAGE_LENGTH:
+                print(
+                    f"Assembled message too long ({len(message)}/{MAX_MESSAGE_LENGTH} chars) "
+                    f"on {used_model}; retry {attempt + 1}/3"
+                )
+                continue
+
+            print(f"Gemini model succeeded: {used_model} (ref={ref}, attempt={attempt + 1})")
+            return message
+        except Exception as exc:
+            print(f"Gemini request failed; retry {attempt + 1}/3: {exc}", file=sys.stderr)
+
+    # Non-repeating canonical fallback if Gemini API fails all retries.
+    fallback_ref, fallback_text = (
+        last_candidates[0] if last_candidates else select_candidate_verses(corpus, recent_refs, date, pool_size=1)[0]
+    )
+    print(f"WARN: Using canonical corpus fallback (ref={fallback_ref})", file=sys.stderr)
+    return format_proverb_message(
+        fallback_ref,
+        fallback_text,
+        "오늘도 지혜와 평안으로 힘찬 하루를 시작하세요.",
+    )
 
 
 def refresh_kakao_token(refresh_token: str, rest_api_key: str) -> tuple[str, str | None]:
@@ -357,7 +471,7 @@ def record_proverb(date: datetime, message: str) -> None:
         print("Could not find a cited proverb line; skipping public history update.", file=sys.stderr)
         return
 
-    record_path = Path("docs/proverbs.json")
+    record_path = PROVERBS_HISTORY_PATH
     record_path.parent.mkdir(parents=True, exist_ok=True)
     try:
         records = json.loads(record_path.read_text(encoding="utf-8"))

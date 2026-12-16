@@ -56,21 +56,24 @@ flowchart TD
 
 ---
 
-## 4. 최근 구절 중복 방지 메커니즘 (Dedup Guardrail)
-- **문제 해결**: LLM의 인기 구절 편향(잠언 16:9, 16:3 등이 연속 발송되는 현상)을 원천 차단.
+## 4. 성경 원문 정합성 & 최근 구절 중복 방지 메커니즘 (Ground-Truth Corpus + Dedup Guardrail)
+- **문제 해결**: LLM 기억 의존 생성으로 인한 구절 할루시네이션·원문 왜곡·노이즈 문자 삽입 및 인기 구절 반복 발송을 원천 차단.
 - **동작 방식**:
-  1. `docs/proverbs.json`에서 최근 30일 이내 발송된 구절 목록(`get_recent_proverbs`)을 자동 추출.
-  2. Gemini 프롬프트에 `[중복 금지 목록]`으로 주입하여 해당 구절들을 절대 선택하지 못하도록 강제.
-  3. 생성된 응답에 최근 14일 이내 구절이 포함되어 있을 경우 코드 레벨에서 감지하여 자동으로 재시도(`retry`).
-  4. 잠언 31장 전체에서 다양하고 참신한 말씀이 골고루 발굴되도록 시스템 지침 강화.
+  1. 퍼블릭 도메인 정본 **개역한글(1961) 잠언 1~31장 전체 915절**을 `data/proverbs_krv.json`에 내장.
+  2. `docs/proverbs.json`에서 최근 60일 이내 발송된 장·절 목록(`get_recent_proverb_refs`)을 제외하고, 200자 제한에 맞는 30개 후보 구절 풀(`select_candidate_verses`)을 코드에서 추출.
+  3. Gemini(`gemini-3.8-flash`)는 후보 목록에서 오늘 날씨·요일에 맞는 `ref` 1개와 짧은 한국어 응원 문장(`encouragement`)만 JSON으로 반환.
+  4. **최종 성경 구절 본문은 LLM 출력을 쓰지 않고 코드가 `data/proverbs_krv.json` 원문에서 직접 조립(`format_proverb_message`)**하며, 응원 문장의 노이즈 숫자·영문·따옴표·자기수정 누출을 `validate_encouragement`로 검증.
+  5. API 장애 시에도 고정 구절 반복 대신 미사용 정본 구절을 선택해 발송.
 
 ---
 
 ## 5. 핵심 파일 및 역할
 - `.github/workflows/daily-proverb.yml`: Cloud Scheduler 또는 수동 실행을 받는 GitHub Actions 워크플로
 - `.github/workflows/pages.yml`: `docs/proverbs.json` 변경 시 정적 사이트 배포
-- `main.py`: 날씨 조회, Gemini 잠언 생성, 카카오톡 발송, JSON 히스토리 갱신 전체 파이프라인
+- `main.py`: 날씨 조회, 정본 잠언 후보 선택 + Gemini 응원 문구 생성, 카카오톡/FCM 발송, JSON 히스토리 갱신 전체 파이프라인
+- `data/proverbs_krv.json`: 개역한글(1961) 잠언 1~31장 전체 915절 정본 원문 코퍼스
 - `docs/proverbs.json`: 역대 전송된 잠언 목록 데이터
+- `tests/test_proverb_generation.py`: 코퍼스 정합성, 후보 중복 제외, 가드레일 검증, 폴백 단위 테스트
 - `get_tokens.py`: 로컬에서 카카오 토큰 발급 및 수동 갱신용 Flask 서버
 
 ---
