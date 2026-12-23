@@ -31,7 +31,7 @@ PAGES_URL = "https://jinugkim.github.io/morning-proverb/"
 KAKAO_TOKEN_URL = "https://kauth.kakao.com/oauth/token"
 KAKAO_SEND_URL = "https://kapi.kakao.com/v2/api/talk/memo/default/send"
 
-COURIER_DEFAULT_WORKER_URL = "https://courier-kakao-auth.jinug-kim.workers.dev"
+COURIER_DEFAULT_WORKER_URL = "https://courier-432042457678.asia-northeast3.run.app"
 COURIER_DEFAULT_RECIPIENTS = ["ME", "EUNMI", "YUJU", "MOTHER", "FATHER_IN_LAW", "MOTHER_IN_LAW"]
 COURIER_OWNER = "jinugkim"
 COURIER_REPO = "courier"
