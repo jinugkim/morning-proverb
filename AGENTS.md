@@ -8,7 +8,7 @@
 - **목적**: 
   - 매일 아침 서울 날씨(`wttr.in`)와 날짜 감성을 기반으로 Google Gemini API(`gemini-3.8-flash`)를 통해 200자 이내의 맞춤형 성경 잠언 및 묵상 메시지를 생성.
   - 가족(본인, 배우자, 딸, 어머니, 장인어른, 장모님)에게 카카오톡 나와의 채팅 메시지로 발송.
-  - 발송된 잠언 히스토리를 `docs/proverbs.json`에 영구 보관하고 GitHub Pages 웹사이트로 자동 게시.
+  - 발송된 잠언 히스토리를 `docs/proverbs.json`(60일 중복 방지 정본)에 기록하고 `run-teller`(`https://run-teller.web.app/proverbs`) Firestore 아카이브 및 FCM 푸시로 자동 연동.
 - **실행 시간**: **매일 아침 07:00 정각 (한국 표준시 KST)**
 
 ---
@@ -74,7 +74,6 @@ flowchart TD
 - `data/proverbs_krv.json`: 개역한글(1961) 잠언 1~31장 전체 915절 정본 원문 코퍼스
 - `docs/proverbs.json`: 역대 전송된 잠언 목록 데이터
 - `tests/test_proverb_generation.py`: 코퍼스 정합성, 후보 중복 제외, 가드레일 검증, 폴백 단위 테스트
-- `get_tokens.py`: 로컬에서 카카오 토큰 발급 및 수동 갱신용 Flask 서버
 
 ---
 

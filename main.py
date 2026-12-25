@@ -26,8 +26,8 @@ MAX_MESSAGE_LENGTH = 200
 MAX_VERSE_LENGTH = 85
 CANDIDATE_POOL_SIZE = 30
 RECENT_EXCLUSION_DAYS = 60
-HISTORY_LINK_MESSAGE = "지난 잠언 기록 보기:\nhttps://jinugkim.github.io/morning-proverb/"
-PAGES_URL = "https://jinugkim.github.io/morning-proverb/"
+HISTORY_LINK_MESSAGE = "지난 잠언 기록 보기:\nhttps://run-teller.web.app/proverbs"
+PAGES_URL = "https://run-teller.web.app/proverbs"
 KAKAO_TOKEN_URL = "https://kauth.kakao.com/oauth/token"
 KAKAO_SEND_URL = "https://kapi.kakao.com/v2/api/talk/memo/default/send"
 
