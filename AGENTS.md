@@ -21,8 +21,8 @@ flowchart TD
         A1["GitHub Actions schedule cron<br>(02:27 KST)"] -->|무료 큐 지연으로 15분~1시간 지연| A2["메시지 늦게 도착"]
     end
 
-    subgraph 현재_구조["[현재 구조] Google Cloud Scheduler 정시 트리거 (완전 해결)"]
-        B1["Google Cloud Scheduler (0 7 * * *)"] -->|매일 07:00:00 칼같이 호출 (오차 0초)| B2["GitHub Actions workflow_dispatch API"]
+    subgraph 현재_구조["[현재 구조] Google Cloud Scheduler 정시 트리거"]
+        B1["Google Cloud Scheduler (0 7 * * *)"] -->|매일 07:00 KST 호출| B2["GitHub Actions workflow_dispatch API"]
         B2 --> B3["wttr.in 날씨 조회 + Gemini 3.8 Flash 잠언 생성"]
         B3 --> B4["가족 전원(all) 카카오톡 발송"]
         B4 --> B5["docs/proverbs.json 히스토리 커밋 및 Pages 배포"]
@@ -43,7 +43,7 @@ flowchart TD
 ## 3. 카카오톡 발송 구조 (Courier 중앙 라우터 연동)
 - **중앙 라우터(`courier`) 연동**:
   - `morning-proverb`는 카카오 OAuth 토큰 관리를 직접 하지 않고, 중앙 카카오톡 라우터 서비스인 `courier`에 발송을 위임함.
-  - **1순위 (Fast Path)**: `COURIER_WORKER_URL`과 `COURIER_SYNC_TOKEN`이 구성된 경우 Cloudflare Worker 직접 호출 (`POST /internal/send`, < 0.3초).
+  - **1순위 (Fast Path)**: `COURIER_WORKER_URL`과 `COURIER_SYNC_TOKEN`이 구성된 경우 GCP Cloud Run(`https://courier-432042457678.asia-northeast3.run.app/internal/send`) 직접 호출.
   - **2순위 (Fallback)**: `COURIER_DISPATCH_TOKEN`을 통해 GitHub `repository_dispatch` 호출 (`jinugkim/courier`).
 - **다중 수신자 발송**:
   - `ME` (본인)
@@ -74,16 +74,20 @@ flowchart TD
 - `data/proverbs_krv.json`: 개역한글(1961) 잠언 1~31장 전체 915절 정본 원문 코퍼스
 - `docs/proverbs.json`: 역대 전송된 잠언 목록 데이터
 - `tests/test_proverb_generation.py`: 코퍼스 정합성, 후보 중복 제외, 가드레일 검증, 폴백 단위 테스트
+- `tests/test_invariants.py`: Policy-as-Test 불변식 검사(폐기 Gemini 모델 차단, 평문 시크릿 스캔, AST `except Exception: pass` / `subprocess.run(timeout=)` 검증)
 
 ---
 
-## 6. 저장소 GitHub Secrets 레퍼런스
-- `GEMINI_API_KEY`: Google Gemini API 키 (`gemini-3.8-flash` 구동용)
-- `COURIER_WORKER_URL`: 중앙 라우터(`courier`) Fast Path URL (`POST /internal/send`)
-- `COURIER_SYNC_TOKEN`: Courier `SEND_ONLY_TOKENS` 발송 전용 최소 권한 토큰
-- `COURIER_DISPATCH_TOKEN`: 예비 경로(`repository_dispatch`)용 토큰
-- `RUN_TELLER_SYNC_TOKEN`: `run-teller` FCM 푸시(`POST /api/fcm/proverb`) 연동 토큰
-*(카카오 OAuth 리프레시 토큰은 `courier`가 중앙 관리하므로 본 저장소 Secrets에 개별 저장·갱신하지 않음)*
+## 6. 저장소 GitHub Secrets & Variables 레퍼런스
+- **Secrets**:
+  - `GEMINI_API_KEY`: Google Gemini API 키 (`gemini-3.8-flash` 구동용)
+  - `COURIER_SYNC_TOKEN`: Courier `SEND_ONLY_TOKENS` 발송 전용 최소 권한 토큰
+  - `COURIER_DISPATCH_TOKEN`: 예비 경로(`repository_dispatch`)용 토큰 (`GH_PAT` 폴백 지원)
+  - `RUN_TELLER_SYNC_TOKEN`: `run-teller` FCM 푸시(`POST /api/fcm/proverb`) 연동 토큰
+- **Variables**:
+  - `COURIER_WORKER_URL`: 중앙 라우터(`courier`) Cloud Run 기본 URL (`POST /internal/send`)
+  - `RUN_TELLER_PROVERB_URL`: `run-teller` FCM 엔드포인트 (기본값: `https://run-teller.web.app/api/fcm/proverb`)
+*(카카오 OAuth 리프레시 토큰은 `courier`가 Cloud Firestore에서 중앙 관리하므로 본 저장소 Secrets에 개별 저장·갱신하지 않음)*
 
 ---
 
