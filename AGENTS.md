@@ -84,3 +84,11 @@ flowchart TD
 - `COURIER_DISPATCH_TOKEN`: 예비 경로(`repository_dispatch`)용 토큰
 - `RUN_TELLER_SYNC_TOKEN`: `run-teller` FCM 푸시(`POST /api/fcm/proverb`) 연동 토큰
 *(카카오 OAuth 리프레시 토큰은 `courier`가 중앙 관리하므로 본 저장소 Secrets에 개별 저장·갱신하지 않음)*
+
+---
+
+## 7. 결정론적 품질 게이트 & 검증 (독립 `.venv`, Python 3.11)
+- **로컬 검증**: `.venv/bin/ruff check . && .venv/bin/pyright --pythonpath .venv/bin/python && .venv/bin/pytest -q`
+- **커밋 훅**: 최초 1회 `git config core.hooksPath .githooks` (`.githooks/pre-commit`이 `.env`/시크릿 차단 + `ruff` + `pytest` 자동 실행).
+- **CI 및 의존성 감시**: `.github/workflows/ci.yml` (`@v7`, Ruff → Pyright → pytest) 및 `.github/dependabot.yml` (매주 월요일 09:00 KST, `pip` + `github-actions`).
+- **재발 방지 원칙**: 운영 버그 수정 시 동일 버그를 차단하는 단위 테스트 1건을 `tests/`에 동반 추가한다.
