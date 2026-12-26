@@ -126,7 +126,7 @@ class ProverbCorpusAndGuardrailTests(unittest.TestCase):
         corpus = main.load_proverbs_corpus()
         recent = set(main.get_recent_proverb_refs())
         match = re.search(r"\(잠언 (\d+)장 (\d+)절\)", msg)
-        self.assertIsNotNone(match)
+        assert match is not None
         ref = f"{match.group(1)}:{match.group(2)}"
         self.assertIn(ref, corpus)
         self.assertNotIn(ref, recent)

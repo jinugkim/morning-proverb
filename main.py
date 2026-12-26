@@ -9,13 +9,13 @@ import re
 import sys
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 from zoneinfo import ZoneInfo
 
 import requests
 from dotenv import load_dotenv
 from google import genai
 from google.genai import types
-
 
 BASE_DIR = Path(__file__).resolve().parent
 PROVERBS_CORPUS_PATH = BASE_DIR / "data" / "proverbs_krv.json"
@@ -58,7 +58,7 @@ def send_via_runteller_fcm(
     clean_body = message.strip()
     if clean_body.startswith("[오늘의 잠언]"):
         clean_body = clean_body[len("[오늘의 잠언]"):].strip()
-    payload: dict[str, object] = {
+    payload: dict[str, Any] = {
         "title": "🌅 오늘의 아침 잠언",
         "body": clean_body,
         "link_url": link_url,
@@ -353,7 +353,7 @@ def generate_message(date: datetime, weather: str) -> str:
                         config=types.GenerateContentConfig(
                             system_instruction=system_instruction,
                             response_mime_type="application/json",
-                            thinking_config=types.ThinkingConfig(thinking_level="low"),
+                            thinking_config=types.ThinkingConfig(thinking_level=types.ThinkingLevel.LOW),
                             max_output_tokens=512,
                         ),
                     )
@@ -370,8 +370,10 @@ def generate_message(date: datetime, weather: str) -> str:
                         )
                         continue
                     raise
-            if response is None and last_err is not None:
-                raise last_err
+            if response is None:
+                if last_err is not None:
+                    raise last_err
+                continue
 
             candidate = response.candidates[0] if response.candidates else None
             finish_reason = str(getattr(candidate, "finish_reason", "")).upper()
