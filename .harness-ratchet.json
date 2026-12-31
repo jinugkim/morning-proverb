@@ -1,0 +1,7 @@
+{
+  "max_broad_except_exception": 9,
+  "max_type_ignores": 0,
+  "max_noqa": 0,
+  "max_file_lines": 665,
+  "min_test_count": 10
+}
